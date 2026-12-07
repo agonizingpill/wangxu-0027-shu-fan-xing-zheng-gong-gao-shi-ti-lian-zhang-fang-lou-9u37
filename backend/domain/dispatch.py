@@ -4,7 +4,7 @@ from psycopg.types.json import Jsonb
 
 from core.errors import DomainError
 from domain.chapter_plans import plan
-from domain.editions import working_edition
+from domain.editions import notice, working_edition
 from domain.terms import Reference
 
 
@@ -15,10 +15,24 @@ class DispatchInput(BaseModel):
 
 
 def read_dispatch(conn, code):
-    row = conn.execute("SELECT * FROM rehearsal_dispatches WHERE notice_code=%s", (code,)).fetchone()
+    row = conn.execute(
+        "SELECT * FROM rehearsal_dispatches WHERE notice_code=%s AND superseded_at IS NULL", (code,),
+    ).fetchone()
     if row is None:
         raise DomainError(404, "Rehearsal envelope has not been attested")
-    return {**row, "simulation": True}
+    prior = conn.execute(
+        "SELECT edition FROM rehearsal_dispatches WHERE notice_code=%s AND superseded_at IS NOT NULL "
+        "ORDER BY edition DESC LIMIT 1",
+        (code,),
+    ).fetchone()
+    return {**row, "simulation": True, "supersedes_edition": prior["edition"] if prior else None}
+
+
+def dispatch_history(conn, code):
+    notice(conn, code)
+    return conn.execute(
+        "SELECT * FROM rehearsal_dispatches WHERE notice_code=%s ORDER BY edition DESC", (code,),
+    ).fetchall()
 
 
 def seal(conn, code, body, actor):
@@ -32,13 +46,19 @@ def seal(conn, code, body, actor):
     if current_plan["id"] != selected["id"]:
         raise DomainError(409, "A newer chapter plan exists for this edition")
     impressions = conn.execute(
-        "SELECT chapter,serial,slip_ref,impressed_by FROM stamp_impressions WHERE notice_code=%s AND edition=%s ORDER BY chapter",
+        "SELECT chapter,serial,slip_ref,impressed_by,carried_from_edition FROM stamp_impressions "
+        "WHERE notice_code=%s AND edition=%s ORDER BY chapter",
         (code, body.edition),
     ).fetchall()
     found = {item["chapter"] for item in impressions}
     missing = sorted(set(selected["required"]) - found)
     if missing:
         raise DomainError(409, "Required chapter impressions missing: " + ", ".join(missing))
+    conn.execute(
+        "UPDATE rehearsal_dispatches SET superseded_at=now() "
+        "WHERE notice_code=%s AND superseded_at IS NULL",
+        (code,),
+    )
     conn.execute(
         "INSERT INTO rehearsal_dispatches (notice_code,edition,plan_id,envelope_ref,stamp_manifest,attested_by) "
         "VALUES (%s,%s,%s,%s,%s,%s)",

@@ -32,6 +32,10 @@ curl -fsS http://localhost:18606/health
 
 稀疏标签用 MultiLabelBinarizer 编码，按 Jaccard 相似度排序，取最多五份正相似历史链路，并以相似度作为各责任章共现权重。登记章和每稿的显式章永远必收，模型补充支持度不低于 0.55 的责任章。少于两个正相似样本不生成建议。快照摘要和近邻留存。标签枚举和章枚举定义在 `terms.py` 及迁移中的数组载体。业务状态以当前稿次、章印和封套是否存在推导。
 
+## 更正循环
+
+已封公告发现漏项时，复核员按 `expected_previous` 补录更正稿；已核发的稿次连同其凭条即刻冻结，但不再阻塞新稿。更正稿重新触发链路推断重估必收章，`GET /notices/{code}/editions/{n}/basis` 给出逐章依据（系统登记章、稿次显式章、模型推断章及支持度）和每章凭条落实情况。仍必收的章可凭 `POST .../impressions/carry` 沿用上一稿的实物凭条（保留原 `slip_ref` 并以 `carried_from_edition` 指向来源稿次，可跨稿次链接）；时间允许时保管人可对已沿用的章重新盖章，新凭条替换沿用记录，已核章不可再覆盖。每枚必收章都有凭条后才能核发：核发与作废旧封套在同一事务内完成，任一失败旧封套仍为有效记录；同一稿次重复核发只留一份有效封套。`GET /notices/{code}/rehearsal` 只返回当前有效封套并注明所取代的稿次，`GET /notices/{code}/rehearsals` 回读全部留档封套及其当时清单。
+
 ## 目录结构
 
 ```text
@@ -52,7 +56,7 @@ curl -fsS http://localhost:18606/health
 │   │   ├── dispatch.py      生成可逐章追溯的演练封套及回执
 │   │   ├── tasks.py         为 worker 注册本项目的异步任务
 │   │   └── seed.py          准备业务演示数据
-│   ├── migrations/          按编号执行的 PostgreSQL 迁移，覆盖公告版本、用章历史、印章交接和模拟发件
+│   ├── migrations/          按编号执行的 PostgreSQL 迁移，覆盖公告版本、用章历史、印章交接、模拟发件和更正循环
 │   │   └── 001_core.sql     创建账号、审计事件和任务队列表
 │   └── scripts/             演示环境初始化命令
 │       └── seed_demo.py     初始化演示账号并导入业务样例

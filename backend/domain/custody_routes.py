@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 from core.access import allow
 from core.db import transaction
 from domain.editions import exact_edition
-from domain.impressions import DieInput, StampInput, die, impress, register_die, retire
+from domain.impressions import DieInput, StampInput, carry_forward, die, impress, register_die, retire
 
 router = APIRouter(tags=["Physical impressions"])
 
@@ -31,6 +31,12 @@ def retire_die(serial: str, _actor=Depends(allow("admin"))):
 def apply_impression(code: str, edition: int, body: StampInput, actor=Depends(allow("operator", "admin"))):
     with transaction() as conn:
         return impress(conn, code, edition, body, actor["username"])
+
+
+@router.post("/notices/{code}/editions/{edition}/impressions/carry", status_code=201)
+def carry(code: str, edition: int, _actor=Depends(allow("admin"))):
+    with transaction() as conn:
+        return carry_forward(conn, code, edition)
 
 
 @router.get("/notices/{code}/editions/{edition}/impressions")

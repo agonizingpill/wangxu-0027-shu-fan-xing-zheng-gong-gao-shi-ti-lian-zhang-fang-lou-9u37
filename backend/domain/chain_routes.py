@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 
 from core.access import allow
 from core.db import transaction
-from domain.chapter_plans import plan, request_plan
+from domain.chapter_plans import basis, plan, request_plan
 from domain.precedents import PrecedentInput, add_precedent
 
 router = APIRouter(tags=["Chapter routing"])
@@ -25,3 +25,9 @@ def start(code: str, edition: int, _actor=Depends(allow("admin", "operator"))):
 def details(code: str, edition: int, plan_id: int, _actor=Depends(allow())):
     with transaction() as conn:
         return plan(conn, code, edition, plan_id)
+
+
+@router.get("/notices/{code}/editions/{edition}/basis")
+def chapter_basis(code: str, edition: int, _actor=Depends(allow())):
+    with transaction() as conn:
+        return basis(conn, code, edition)

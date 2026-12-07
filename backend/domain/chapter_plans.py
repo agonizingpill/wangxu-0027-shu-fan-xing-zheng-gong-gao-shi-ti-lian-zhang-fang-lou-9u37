@@ -4,7 +4,7 @@ from psycopg.types.json import Jsonb
 from core.errors import DomainError
 from core.jobs import enqueue
 from domain.chain_model import infer
-from domain.editions import working_edition
+from domain.editions import current_edition, exact_edition, working_edition
 from domain.precedents import snapshot
 from domain.terms import Chapter
 
@@ -34,3 +34,45 @@ def estimate(conn, code, edition):
         "VALUES (%s,%s,%s,%s,%s,%s) RETURNING *",
         (code, edition, required, Jsonb(neighbors), digest, Jsonb(scores)),
     ).fetchone()
+
+
+def basis(conn, code, edition):
+    requested = exact_edition(conn, code, edition)
+    active = current_edition(conn, code)
+    latest = conn.execute(
+        "SELECT * FROM chapter_plans WHERE notice_code=%s AND edition=%s ORDER BY id DESC LIMIT 1",
+        (code, edition),
+    ).fetchone()
+    slips = {row["chapter"]: row for row in conn.execute(
+        "SELECT chapter,serial,slip_ref,impressed_by,carried_from_edition,recorded_at "
+        "FROM stamp_impressions WHERE notice_code=%s AND edition=%s ORDER BY chapter",
+        (code, edition),
+    ).fetchall()}
+    chapters = []
+    for chapter in (latest["required"] if latest else []):
+        if chapter in requested["mandatory_chapters"]:
+            origin, score = "explicit", None
+        elif chapter == Chapter.REGISTRY.value:
+            origin, score = "system", None
+        else:
+            origin, score = "inferred", latest["scores"].get(chapter)
+        chapters.append({
+            "chapter": chapter,
+            "basis": origin,
+            "score": score,
+            "impression": slips.get(chapter),
+        })
+    missing = [item["chapter"] for item in chapters if item["impression"] is None]
+    attested = conn.execute(
+        "SELECT 1 FROM rehearsal_dispatches WHERE notice_code=%s AND edition=%s", (code, edition),
+    ).fetchone() is not None
+    return {
+        "notice_code": code,
+        "edition": edition,
+        "current": bool(active) and active["edition"] == edition,
+        "plan_id": latest["id"] if latest else None,
+        "chapters": chapters,
+        "missing": missing,
+        "ready": latest is not None and not missing,
+        "attested": attested,
+    }

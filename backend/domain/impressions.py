@@ -54,8 +54,52 @@ def impress(conn, code, edition, body, actor):
         raise DomainError(409, "The physical stamp serial is retired or belongs to another chapter")
     if details["custodian"] != actor:
         raise DomainError(403, "Only the assigned physical stamp custodian may confirm this impression")
+    existing = conn.execute(
+        "SELECT carried_from_edition FROM stamp_impressions "
+        "WHERE notice_code=%s AND edition=%s AND chapter=%s",
+        (code, edition, body.chapter.value),
+    ).fetchone()
+    if existing and existing["carried_from_edition"] is None:
+        raise DomainError(409, "Chapter already holds a verified impression slip for this edition")
+    if existing:
+        conn.execute(
+            "DELETE FROM stamp_impressions WHERE notice_code=%s AND edition=%s AND chapter=%s",
+            (code, edition, body.chapter.value),
+        )
     return conn.execute(
         "INSERT INTO stamp_impressions (notice_code,edition,chapter,serial,slip_ref,impressed_by) "
         "VALUES (%s,%s,%s,%s,%s,%s) RETURNING *",
         (code, edition, body.chapter.value, body.serial, body.slip_ref, actor),
     ).fetchone()
+
+
+def carry_forward(conn, code, edition):
+    working_edition(conn, code, edition)
+    if edition < 2:
+        raise DomainError(409, "No earlier edition holds slips to carry forward")
+    latest = conn.execute(
+        "SELECT required FROM chapter_plans WHERE notice_code=%s AND edition=%s ORDER BY id DESC LIMIT 1",
+        (code, edition),
+    ).fetchone()
+    if latest is None:
+        raise DomainError(409, "Estimate the chapter plan before carrying slips forward")
+    required = set(latest["required"])
+    source = conn.execute(
+        "SELECT * FROM stamp_impressions WHERE notice_code=%s AND edition=%s ORDER BY chapter",
+        (code, edition - 1),
+    ).fetchall()
+    settled = {row["chapter"] for row in conn.execute(
+        "SELECT chapter FROM stamp_impressions WHERE notice_code=%s AND edition=%s", (code, edition),
+    ).fetchall()}
+    carried = []
+    for row in source:
+        if row["chapter"] not in required or row["chapter"] in settled:
+            continue
+        carried.append(conn.execute(
+            "INSERT INTO stamp_impressions "
+            "(notice_code,edition,chapter,serial,slip_ref,impressed_by,carried_from_edition) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+            (code, edition, row["chapter"], row["serial"], row["slip_ref"],
+             row["impressed_by"], edition - 1),
+        ).fetchone())
+    return {"carried": carried}

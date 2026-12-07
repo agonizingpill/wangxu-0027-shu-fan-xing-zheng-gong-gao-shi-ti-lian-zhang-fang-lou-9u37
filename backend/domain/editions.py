@@ -51,8 +51,10 @@ def working_edition(conn, code, expected):
     latest = current_edition(conn, code)
     if not latest or latest["edition"] != expected:
         raise DomainError(409, "Requested edition is no longer current")
-    if conn.execute("SELECT 1 FROM rehearsal_dispatches WHERE notice_code=%s", (code,)).fetchone():
-        raise DomainError(409, "This notice has already been attested")
+    if conn.execute(
+        "SELECT 1 FROM rehearsal_dispatches WHERE notice_code=%s AND edition=%s", (code, expected),
+    ).fetchone():
+        raise DomainError(409, "This notice edition has already been attested")
     return latest
 
 
@@ -69,8 +71,6 @@ def append(conn, code, body, actor):
     previous = active["edition"] if active else 0
     if previous != body.expected_previous:
         raise DomainError(409, "Version conflict; load the active notice edition before editing")
-    if previous:
-        working_edition(conn, code, previous)
     topics = sorted(topic.value for topic in body.topics)
     chapters = sorted(chapter.value for chapter in body.mandatory_chapters)
     digest = sha256(json.dumps([body.summary, topics, chapters], ensure_ascii=False).encode()).hexdigest()
